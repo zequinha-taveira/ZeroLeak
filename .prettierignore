@@ -1,0 +1,8 @@
+node_modules
+dist
+.next
+target
+wasm
+*.wasm
+pnpm-lock.yaml
+Cargo.lock

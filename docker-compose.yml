@@ -1,0 +1,79 @@
+# ZeroLeak Self-Hosted Docker Stack
+# Blind-by-design encrypted storage infrastructure
+
+services:
+  # Reverse Proxy with anonymous logging
+  traefik:
+    image: traefik:v3.0
+    container_name: zeroleak-proxy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./infra/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./infra/traefik/dynamic:/etc/traefik/dynamic:ro
+      - traefik-certs:/letsencrypt
+    environment:
+      - TZ=${TIMEZONE:-UTC}
+    networks:
+      - zeroleak-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.dashboard.rule=Host(`traefik.${DOMAIN:-localhost}`)"
+      - "traefik.http.routers.dashboard.service=api@internal"
+      - "traefik.http.routers.dashboard.middlewares=auth"
+
+  # PostgreSQL with pgvector for future AI features
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: zeroleak-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-zeroleak}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Database password required}
+      POSTGRES_DB: ${DB_NAME:-zeroleak}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - zeroleak-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-zeroleak}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Blind API (Rust/Axum) - placeholder for Phase 2
+  blind-api:
+    build:
+      context: .
+      dockerfile: ./services/blind-api/Dockerfile
+    container_name: zeroleak-api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${DB_USER:-zeroleak}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-zeroleak}
+      RUST_LOG: ${RUST_LOG:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - zeroleak-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.api.rule=Host(`api.${DOMAIN:-localhost}`)"
+      - "traefik.http.routers.api.entrypoints=websecure"
+      - "traefik.http.routers.api.tls=true"
+      - "traefik.http.services.api.loadbalancer.server.port=3000"
+    profiles:
+      - full  # Only start when explicitly requested
+
+networks:
+  zeroleak-net:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  traefik-certs:
+  blob-storage:
